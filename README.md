@@ -6,5 +6,4 @@ Group members:
 
 1. Gabriel Moura (up202200038@up.pt)
 2. António Pereira (up202205501@up.pt)
-3. Antonio Santos (up201705558@up.pt)
-4. &lt;first name&gt; &lt;family name&gt; (&lt;email address&gt;)
+3. António Santos (up201705558@up.pt)
