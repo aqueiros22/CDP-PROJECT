@@ -21,7 +21,7 @@ public class LLMConnector {
 
             // Create JSON request
             String jsonRequest = String.format(
-                "{\"model\": \"llama2\", \"prompt\": \"%s\", \"stream\": false}",
+                "{\"model\": \"llama3\", \"prompt\": \"%s\", \"stream\": false}",
                 escapeJson(prompt)
             );
 
