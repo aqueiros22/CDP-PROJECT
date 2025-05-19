@@ -6,7 +6,9 @@ import java.io.InputStreamReader;
 import java.io.PrintWriter;
 import java.net.Socket;
 import java.util.Scanner;
-
+import java.io.File;
+import java.io.FileReader;
+import java.io.FileWriter;
 public class ChatClient {
     private final String serverAddress;
     private final int serverPort;
@@ -14,13 +16,16 @@ public class ChatClient {
     private PrintWriter out;
     private BufferedReader in;
     private boolean connected;
+    private String sessionToken = null;
     private String currentRoom;
+    private static final String TOKEN_FILE = ".session_token";
 
     public ChatClient(String serverAddress, int serverPort) {
         this.serverAddress = serverAddress;
         this.serverPort = serverPort;
         this.connected = false;
         this.currentRoom = null;
+        this.sessionToken = loadTokenFromFile();
     }
 
     public void start() {
@@ -90,44 +95,55 @@ public class ChatClient {
             close();
         }
     }
+    private String loadTokenFromFile() {
+        try (BufferedReader reader = new BufferedReader(new FileReader(TOKEN_FILE))) {
+            return reader.readLine();
+        } catch (IOException e) {
+            return null;
+        }
+    }
 
-    private boolean authenticate() throws IOException {
-        System.out.println("DEBUG: Waiting for LOGIN prompt");
-        String line = in.readLine();
-        System.out.println("DEBUG: Received: " + line);
-        if (!"LOGIN".equals(line)) {
+    private void saveTokenToFile(String token) {
+        try (PrintWriter writer = new PrintWriter(new FileWriter(TOKEN_FILE))) {
+            writer.println(token);
+        } catch (IOException e) {
+            // Ignore
+        }
+    }
+
+   private boolean authenticate() throws IOException {
+        String serverPrompt = in.readLine(); // Espera "LOGIN"
+        if (!"LOGIN".equals(serverPrompt)) return false;
+        if (sessionToken != null) {
+            out.println("TOKEN");
+            out.println(sessionToken);
+            String result = in.readLine();
+            return "AUTH_SUCCESS".equals(result);
+        } else {
+            out.println("USERNAME");
+            String line = in.readLine();
+            if (!"USERNAME".equals(line)) return false;
+            Scanner scanner = new Scanner(System.in);
+            System.out.print("Username: ");
+            String username = scanner.nextLine();
+            out.println(username);
+            line = in.readLine();
+            if (!"PASSWORD".equals(line)) return false;
+            System.out.print("Password: ");
+            String password = scanner.nextLine();
+            out.println(password);
+            line = in.readLine();
+            if ("AUTH_SUCCESS".equals(line)) {
+                // Read token
+                String tokenLine = in.readLine();
+                if (tokenLine != null && tokenLine.startsWith("TOKEN ")) {
+                    sessionToken = tokenLine.substring(6);
+                    saveTokenToFile(sessionToken);
+                }
+                return true;
+            }
             return false;
         }
-
-        // Get username
-        System.out.println("DEBUG: Waiting for USERNAME prompt");
-        line = in.readLine();
-        System.out.println("DEBUG: Received: " + line);
-        if (!"USERNAME".equals(line)) {
-            return false;
-        }
-        
-        Scanner scanner = new Scanner(System.in);
-        System.out.print("Username: ");
-        String username = scanner.nextLine();
-        System.out.println("DEBUG: Sending username: " + username);
-        out.println(username);
-
-        // Get password
-        System.out.println("DEBUG: Waiting for PASSWORD prompt");
-        line = in.readLine();
-        System.out.println("DEBUG: Received: " + line);
-        if (!"PASSWORD".equals(line)) {
-            return false;
-        }
-        
-        System.out.print("Password: ");
-        String password = scanner.nextLine();
-        out.println(password);
-
-        // Check authentication result
-        line = in.readLine();
-        return "AUTH_SUCCESS".equals(line);
     }
 
     private void receiveMessages() {

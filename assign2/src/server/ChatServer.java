@@ -12,12 +12,14 @@ public class ChatServer {
     private final RoomManager roomManager;
     private boolean running;
     private final ReadWriteLock serverLock;
+    private final SessionManager sessionManager;
 
     public ChatServer(int port) {
         this.port = port;
         this.userManager = new UserManager();
         this.roomManager = new RoomManager();
         this.serverLock = new ReentrantReadWriteLock();
+        this.sessionManager = new SessionManager();
         this.running = false;
     }
 
@@ -55,7 +57,7 @@ public class ChatServer {
     
     private void handleClient(Socket clientSocket) {
         try {
-            ClientHandler handler = new ClientHandler(clientSocket, userManager, roomManager);
+            ClientHandler handler = new ClientHandler(clientSocket, userManager, roomManager, sessionManager);
             handler.handle();
         } catch (Exception e) {
             System.err.println("Error handling client: " + e.getMessage());

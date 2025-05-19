@@ -10,15 +10,18 @@ public class ClientHandler implements ClientHandlerInterface {
     private final Socket clientSocket;
     private final UserManager userManager;
     private final RoomManager roomManager;
+    private final SessionManager sessionManager;
     private PrintWriter out;
     private BufferedReader in;
     private User currentUser;
     private ChatRoom currentRoom;
+    private String sessionToken;
 
-    public ClientHandler(Socket socket, UserManager userManager, RoomManager roomManager) {
+    public ClientHandler(Socket socket, UserManager userManager, RoomManager roomManager, SessionManager sessionManager) {
         this.clientSocket = socket;
         this.userManager = userManager;
         this.roomManager = roomManager;
+        this.sessionManager = sessionManager;
         this.currentUser = null;
         this.currentRoom = null;
     }
@@ -43,38 +46,60 @@ public class ClientHandler implements ClientHandlerInterface {
         } catch (IOException e) {
             System.err.println("Error handling client: " + e.getMessage());
         } finally {
-            leaveCurrentRoom();
+            leaveCurrentRoom(false);
             closeConnection();
         }
     }
 
     private boolean authenticate() throws IOException {
-        System.out.println("DEBUG: Sending LOGIN prompt");
         out.println("LOGIN");
-        out.flush();  // Explicitly flush the output
-        
-        // Read username
-        System.out.println("DEBUG: Sending USERNAME prompt");
-        out.println("USERNAME");
-        out.flush();  // Explicitly flush the output
-        System.out.println("DEBUG: Waiting for username");
-        String username = in.readLine();
-        System.out.println("DEBUG: Received username: " + username);
-        
-        // Read password
-        out.println("PASSWORD");
-        String password = in.readLine();
-        
-        // Authenticate user
-        User user = userManager.authenticate(username, password);
-        if (user != null) {
-            this.currentUser = user;
-            out.println("AUTH_SUCCESS");
-            return true;
-        } else {
-            out.println("AUTH_FAILED");
-            return false;
+        out.flush();
+        String line = in.readLine();
+        if ("TOKEN".equals(line)) {
+            String token = in.readLine();
+            User user = sessionManager.getUserByToken(token);
+            if (user != null) {
+                this.currentUser = user;
+                this.sessionToken = token;
+                String lastRoom = sessionManager.getLastRoom(token);
+                out.println("AUTH_SUCCESS");
+                if (lastRoom != null) {
+                    ChatRoom room = roomManager.getRoom(lastRoom);
+                    if (room != null) {
+                        room.addUser(currentUser, this);
+                        currentRoom = room;
+                        out.println("REJOINED_ROOM " + lastRoom);
+                        for (String message : room.getHistory()) {
+                            out.println("HISTORY " + message);
+                        }
+                    }
+                }
+                return true;
+            } else {
+                out.println("AUTH_FAILED");
+                return false;
+            }
+        } else if ("USERNAME".equals(line)) {
+            out.println("USERNAME");
+            out.flush();
+            String username = in.readLine();
+            out.println("PASSWORD");
+            String password = in.readLine();
+            User user = userManager.authenticate(username, password);
+            if (user != null) {
+                this.currentUser = user;
+                String token = sessionManager.createSession(user);
+                out.println("AUTH_SUCCESS");
+                out.println("TOKEN " + token);
+                this.sessionToken = token;
+                return true;
+            } else {
+                out.println("AUTH_FAILED");
+                return false;
+            }
         }
+        out.println("AUTH_FAILED");
+        return false;
     }
 
     private void processCommand(String command) throws IOException {
@@ -109,10 +134,10 @@ public class ClientHandler implements ClientHandlerInterface {
                 }
                 break;
             case "LEAVE_ROOM":
-                leaveCurrentRoom();
+                leaveCurrentRoom(true);
                 break;
             case "LOGOUT":
-                leaveCurrentRoom();
+                leaveCurrentRoom(true);
                 closeConnection();
                 break;
             default:
@@ -129,28 +154,34 @@ public class ClientHandler implements ClientHandlerInterface {
     }
 
     private void joinRoom(String roomName) {
-        // Leave current room if in one
-        leaveCurrentRoom();
-        
-        // Try to join the requested room
+        leaveCurrentRoom(true);
         ChatRoom room = roomManager.getRoom(roomName);
         if (room == null) {
             out.println("ROOM_NOT_FOUND");
             return;
         }
-        
-        // Add user to room
         room.addUser(currentUser, this);
         currentRoom = room;
-        
-        // Send room history
+        // Atualize o SessionManager com a sala atual
+        if (sessionToken != null) {
+            sessionManager.setLastRoom(sessionToken, roomName);
+        }
         out.println("ROOM_JOINED " + roomName);
         for (String message : room.getHistory()) {
             out.println("HISTORY " + message);
         }
-        
-        // Announce user entry
         room.broadcastMessage("[" + currentUser.getUsername() + " enters the room]");
+    }
+
+    private void leaveCurrentRoom(boolean explicit) {
+        if (currentRoom != null && currentUser != null) {
+            currentRoom.removeUser(currentUser);
+            currentRoom.broadcastMessage("[" + currentUser.getUsername() + " leaves the room]");
+            if (explicit && sessionToken != null) {
+                sessionManager.setLastRoom(sessionToken, null);
+            }
+            currentRoom = null;
+        }
     }
 
     private void createRoom(String roomName, boolean isAI, String prompt) {
@@ -176,14 +207,6 @@ public class ClientHandler implements ClientHandlerInterface {
     private void sendMessage(String message) {
         if (currentRoom != null) {
             currentRoom.broadcastMessage(currentUser.getUsername() + ": " + message);
-        }
-    }
-
-    private void leaveCurrentRoom() {
-        if (currentRoom != null && currentUser != null) {
-            currentRoom.removeUser(currentUser);
-            currentRoom.broadcastMessage("[" + currentUser.getUsername() + " leaves the room]");
-            currentRoom = null;
         }
     }
 
