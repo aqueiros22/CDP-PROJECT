@@ -5,7 +5,7 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.Base64;
 import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
+import java.util.HashMap;
 import java.util.concurrent.locks.ReadWriteLock;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
 
@@ -15,7 +15,7 @@ public class UserManager {
     private static final String USERS_FILE = "users.dat";
 
     public UserManager() {
-        this.users = new ConcurrentHashMap<>();
+        this.users = new HashMap<>();
         this.lock = new ReentrantReadWriteLock();
         loadUsers();
     }
@@ -30,33 +30,29 @@ public class UserManager {
             return;
         }
 
+        lock.writeLock().lock();
         try (ObjectInputStream in = new ObjectInputStream(new FileInputStream(file))) {
             Map<String, User> loadedUsers = (Map<String, User>) in.readObject();
-            lock.writeLock().lock();
-            try {
-                users.putAll(loadedUsers);
-            } finally {
-                lock.writeLock().unlock();
-            }
+            users.putAll(loadedUsers);
         } catch (IOException | ClassNotFoundException e) {
             System.err.println("Error loading users: " + e.getMessage());
             // Create default users if there's an error
             registerUser("admin", "admin123");
             registerUser("guest", "guest");
             saveUsers();
+        } finally {
+            lock.writeLock().unlock();
         }
     }
 
     private void saveUsers() {
+        lock.readLock().lock();
         try (ObjectOutputStream out = new ObjectOutputStream(new FileOutputStream(USERS_FILE))) {
-            lock.readLock().lock();
-            try {
-                out.writeObject(users);
-            } finally {
-                lock.readLock().unlock();
-            }
+            out.writeObject(users);
         } catch (IOException e) {
             System.err.println("Error saving users: " + e.getMessage());
+        } finally {
+            lock.readLock().unlock();
         }
     }
 
