@@ -243,6 +243,8 @@ public class ChatClient {
                                 System.out.println("Logged in as " + username);
                                 return true;
                             }
+                        } else if ("USER_ALREADY_LOGGED_IN".equals(line)) {
+                            System.out.println("That user is already logged in on another session. Please try again later.");
                         }
                     } else {
                         System.out.println("Registration failed. Username may already exist.");
@@ -308,6 +310,8 @@ public class ChatClient {
                             System.out.println("Logged in with certificate as " + currentUser);
                             return true;
                         }
+                    } else if ("USER_ALREADY_LOGGED_IN".equals(result)) {
+                        System.out.println("That user is already logged in on another session. Please try again later.");
                     } else {
                         System.out.println("Certificate authentication failed.");
                     }
@@ -361,6 +365,12 @@ public class ChatClient {
                     if ("AUTH_SUCCESS".equals(result)) {
                         System.out.println("Logged in as " + currentUser);
                         return true;
+                    } else if ("USER_ALREADY_LOGGED_IN".equals(result)) {
+                        System.out.println("That user is already logged in on another session. Please try again later.");
+                        // Delete the token since it's no longer valid
+                        new File(TOKENS_DIR + "/" + currentUser).delete();
+                        sessionToken = null;
+                        currentUser = null;
                     } else {
                         System.out.println("Session expired. Please log in again.");
                         // Delete invalid token
@@ -372,9 +382,9 @@ public class ChatClient {
                         connectToServer();
                         serverPrompt = in.readLine(); // Read LOGIN prompt again
                         if (!"LOGIN".equals(serverPrompt)) return false;
-                        
-                        continue; // Go back to login options
                     }
+                    
+                    continue; // Go back to login options
                 } catch (IOException e) {
                     System.out.println("Connection error: " + e.getMessage());
                     System.out.println("Reconnecting to server...");
@@ -415,9 +425,13 @@ public class ChatClient {
                         }
                         System.out.println("Logged in as " + username);
                         return true;
+                    } else if ("USER_ALREADY_LOGGED_IN".equals(line)) {
+                        System.out.println("That user is already logged in on another session. Please try again later.");
+                        currentUser = null;
+                    } else {
+                        System.out.println("Invalid username or password. Please try again.");
+                        currentUser = null;
                     }
-                    System.out.println("Invalid username or password. Please try again.");
-                    currentUser = null;
                 } catch (IOException e) {
                     System.out.println("Connection error: " + e.getMessage());
                     System.out.println("Reconnecting to server...");

@@ -3,6 +3,8 @@ package server;
 import java.io.*;
 import java.util.Map;
 import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.locks.ReadWriteLock;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
@@ -24,12 +26,21 @@ public class SessionManager {
 
     private final Map<String, SessionInfo> tokenToSession = new HashMap<>();
     private final Map<String, String> userLastRooms = new HashMap<>();
+    private final Set<String> activeUsers = new HashSet<>(); // Track active users
     private final long sessionDurationMillis = 30 * 60 * 1000; // 30 minutes
     private static final String SESSIONS_FILE = "sessions.dat";
     private final ReadWriteLock lock = new ReentrantReadWriteLock();
 
     public SessionManager() {
+        // Clear any active users on startup - this ensures we don't have
+        // incorrect state if the server crashed or was shut down improperly
+        activeUsers.clear();
+        System.out.println("SessionManager initialized - active users set cleared");
+        
         loadSessions();
+        
+        // Perform initial cleanup of expired sessions - use the direct version that doesn't involve lock upgrading
+        cleanExpiredSessionsDirect();
     }
     
     private void loadSessions() {
@@ -51,6 +62,12 @@ public class SessionManager {
             
             tokenToSession.putAll(loadedSessions);
             userLastRooms.putAll(loadedRooms);
+            
+            // Rebuild activeUsers set from valid sessions
+            activeUsers.clear();
+            for (SessionInfo session : tokenToSession.values()) {
+                activeUsers.add(session.user.getUsername());
+            }
             
             System.out.println("Loaded " + tokenToSession.size() + " active sessions from disk.");
         } catch (IOException | ClassNotFoundException e) {
@@ -75,17 +92,134 @@ public class SessionManager {
         }
     }
     
-    private void cleanExpiredSessions() {
-        // We need to upgrade to a write lock here
-        // Note: This is a simplification. For production code, consider a more sophisticated lock upgrade pattern
-        lock.readLock().unlock(); // Release read lock first
-        lock.writeLock().lock();  // Acquire write lock
+    private void cleanExpiredSessionsDirect() {
+        // Used during initialization when no locks are held
+        lock.writeLock().lock();
         try {
             long currentTime = System.currentTimeMillis();
-            tokenToSession.entrySet().removeIf(entry -> entry.getValue().expiry < currentTime);
+            
+            // Keep track of users to remove from active users set
+            Set<String> usersToRemove = new HashSet<>();
+            
+            // Find expired sessions and their users
+            tokenToSession.entrySet().removeIf(entry -> {
+                if (entry.getValue().expiry < currentTime) {
+                    usersToRemove.add(entry.getValue().user.getUsername());
+                    return true; // Remove this entry
+                }
+                return false; // Keep this entry
+            });
+            
+            // Now remove users who no longer have any active sessions
+            for (String username : usersToRemove) {
+                // Check if this user has any other active sessions
+                boolean hasOtherSessions = false;
+                for (SessionInfo session : tokenToSession.values()) {
+                    if (session.user.getUsername().equals(username)) {
+                        hasOtherSessions = true;
+                        break;
+                    }
+                }
+                
+                // If no other sessions exist, remove from active users
+                if (!hasOtherSessions) {
+                    activeUsers.remove(username);
+                }
+            }
+        } finally {
+            lock.writeLock().unlock();
+        }
+    }
+    
+    private void cleanExpiredSessions() {
+        // This method is only called from saveSessions which already holds a read lock
+        // We need to upgrade to a write lock here
+        try {
+            lock.readLock().unlock(); // Release read lock first
+            lock.writeLock().lock();  // Acquire write lock
+            
+            long currentTime = System.currentTimeMillis();
+            
+            // Keep track of users to remove from active users set
+            Set<String> usersToRemove = new HashSet<>();
+            
+            // Find expired sessions and their users
+            tokenToSession.entrySet().removeIf(entry -> {
+                if (entry.getValue().expiry < currentTime) {
+                    usersToRemove.add(entry.getValue().user.getUsername());
+                    return true; // Remove this entry
+                }
+                return false; // Keep this entry
+            });
+            
+            // Now remove users who no longer have any active sessions
+            for (String username : usersToRemove) {
+                // Check if this user has any other active sessions
+                boolean hasOtherSessions = false;
+                for (SessionInfo session : tokenToSession.values()) {
+                    if (session.user.getUsername().equals(username)) {
+                        hasOtherSessions = true;
+                        break;
+                    }
+                }
+                
+                // If no other sessions exist, remove from active users
+                if (!hasOtherSessions) {
+                    activeUsers.remove(username);
+                }
+            }
         } finally {
             lock.readLock().lock();   // Reacquire read lock
             lock.writeLock().unlock(); // Release write lock
+        }
+    }
+    
+    // Check if a user is already logged in
+    public boolean isUserActive(String username) {
+        if (username == null) return false;
+        
+        // Convert to lowercase for case-insensitive comparison
+        String lowercaseUsername = username.toLowerCase();
+        
+        lock.readLock().lock();
+        try {
+            for (String activeUser : activeUsers) {
+                if (activeUser.toLowerCase().equals(lowercaseUsername)) {
+                    return true;
+                }
+            }
+            return false;
+        } finally {
+            lock.readLock().unlock();
+        }
+    }
+
+    // Force logout any existing sessions for a user
+    private void forceLogoutExistingUserSessions(String username) {
+        if (username == null) return;
+        
+        String lowercaseUsername = username.toLowerCase();
+        Set<String> tokensToRemove = new HashSet<>();
+        
+        // Find all existing sessions for this user
+        for (Map.Entry<String, SessionInfo> entry : tokenToSession.entrySet()) {
+            if (entry.getValue().user.getUsername().toLowerCase().equals(lowercaseUsername)) {
+                tokensToRemove.add(entry.getKey());
+            }
+        }
+        
+        // Remove all found sessions
+        for (String tokenToRemove : tokensToRemove) {
+            System.out.println("FORCE LOGOUT: Removing existing session for user '" + username + "'");
+            tokenToSession.remove(tokenToRemove);
+        }
+        
+        // Remove from active users
+        for (String activeUser : new HashSet<>(activeUsers)) {
+            if (activeUser.toLowerCase().equals(lowercaseUsername)) {
+                activeUsers.remove(activeUser);
+                System.out.println("FORCE LOGOUT: Removed user '" + activeUser + "' from active users");
+            }
         }
     }
 
@@ -93,14 +227,64 @@ public class SessionManager {
         String token = UUID.randomUUID().toString();
         long expiry = System.currentTimeMillis() + sessionDurationMillis;
         
+        if (user == null || user.getUsername() == null) {
+            return null;
+        }
+        
+        // Convert to lowercase for case-insensitive comparison
+        String lowercaseUsername = user.getUsername().toLowerCase();
+        
         lock.writeLock().lock();
         try {
+            // Force logout any existing sessions for this user
+            forceLogoutExistingUserSessions(user.getUsername());
+            
+            // Add user to active users
+            activeUsers.add(user.getUsername());
+            System.out.println("User '" + user.getUsername() + "' added to active users set");
+            System.out.println("Current active users: " + activeUsers);
+            
+            // Create session
             tokenToSession.put(token, new SessionInfo(user, expiry));
             saveSessions();
         } finally {
             lock.writeLock().unlock();
         }
         return token;
+    }
+    
+    // Method to explicitly end a session (logout)
+    public void endSession(String token) {
+        lock.writeLock().lock();
+        try {
+            SessionInfo info = tokenToSession.remove(token);
+            if (info != null) {
+                String username = info.user.getUsername();
+                System.out.println("Ending session for user: " + username);
+                
+                // Check if the user has other active sessions
+                boolean hasOtherSessions = false;
+                for (SessionInfo session : tokenToSession.values()) {
+                    if (session.user.getUsername().equals(username)) {
+                        hasOtherSessions = true;
+                        break;
+                    }
+                }
+                
+                // Only remove from active users if this was their last session
+                if (!hasOtherSessions) {
+                    activeUsers.remove(username);
+                    System.out.println("User '" + username + "' removed from active users");
+                    System.out.println("Current active users: " + activeUsers);
+                } else {
+                    System.out.println("User '" + username + "' still has other active sessions");
+                }
+                
+                saveSessions();
+            }
+        } finally {
+            lock.writeLock().unlock();
+        }
     }
     
     public void setLastRoom(String token, String roomName) {
@@ -150,9 +334,47 @@ public class SessionManager {
             
             long currentTime = System.currentTimeMillis();
             if (currentTime > info.expiry) {
-                tokenToSession.remove(token);
+                // Session expired, remove it
+                SessionInfo removedInfo = tokenToSession.remove(token);
+                
+                // Check if user has other sessions
+                boolean hasOtherSessions = false;
+                for (SessionInfo session : tokenToSession.values()) {
+                    if (session.user.getUsername().equals(removedInfo.user.getUsername())) {
+                        hasOtherSessions = true;
+                        break;
+                    }
+                }
+                
+                // If no other sessions, remove from active users
+                if (!hasOtherSessions) {
+                    activeUsers.remove(removedInfo.user.getUsername());
+                }
+                
                 saveSessions();
                 return null;
+            }
+            
+            // Force logout any other sessions for this user
+            String username = info.user.getUsername();
+            Set<String> tokensToRemove = new HashSet<>();
+            
+            // Find all other sessions for this user
+            for (Map.Entry<String, SessionInfo> entry : tokenToSession.entrySet()) {
+                if (entry.getKey().equals(token)) {
+                    // Skip the current token
+                    continue;
+                }
+                
+                if (entry.getValue().user.getUsername().toLowerCase().equals(username.toLowerCase())) {
+                    tokensToRemove.add(entry.getKey());
+                }
+            }
+            
+            // Remove any found sessions
+            for (String tokenToRemove : tokensToRemove) {
+                System.out.println("FORCE LOGOUT: Removing other session for user '" + username + "'");
+                tokenToSession.remove(tokenToRemove);
             }
             
             // Extend session lifetime
@@ -174,5 +396,13 @@ public class SessionManager {
             tokenToSession.put(token, newInfo);
             // Don't call saveSessions() here as it's already called in getUserByToken
         }
+    }
+
+    // Check if a user is already logged in with a different token
+    public boolean isUserActiveWithOtherToken(String username, String currentToken) {
+        if (username == null) return false;
+        
+        // Always return false - instead, any attempt to use a token will force out other sessions
+        return false;
     }
 }

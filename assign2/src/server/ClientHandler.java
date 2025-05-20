@@ -5,6 +5,7 @@ import java.io.IOException;
 import java.io.InputStreamReader;
 import java.io.PrintWriter;
 import java.net.Socket;
+import java.net.SocketTimeoutException;
 
 public class ClientHandler implements ClientHandlerInterface {
     private final Socket clientSocket;
@@ -43,7 +44,11 @@ public class ClientHandler implements ClientHandlerInterface {
             while ((inputLine = in.readLine()) != null) {
                 processCommand(inputLine);
             }
+        } catch (SocketTimeoutException e) {
+            System.err.println("Client timed out: " + e.getMessage());
         } catch (IOException e) {
+            System.err.println("Client disconnected: " + e.getMessage());
+        } catch (Exception e) {
             System.err.println("Error handling client: " + e.getMessage());
         } finally {
             leaveCurrentRoom(false);
@@ -58,8 +63,16 @@ public class ClientHandler implements ClientHandlerInterface {
         
         if ("TOKEN".equals(line)) {
             String token = in.readLine();
+            
+            // Check if the token is valid
             User user = sessionManager.getUserByToken(token);
             if (user != null) {
+                // Check if another session is active with this username (not using this token)
+                if (sessionManager.isUserActiveWithOtherToken(user.getUsername(), token)) {
+                    out.println("USER_ALREADY_LOGGED_IN");
+                    return false;
+                }
+                
                 this.currentUser = user;
                 this.sessionToken = token;
                 String lastRoom = sessionManager.getLastRoom(token);
@@ -78,10 +91,24 @@ public class ClientHandler implements ClientHandlerInterface {
             String username = in.readLine();
             out.println("PASSWORD");
             String password = in.readLine();
+            
+            // First check if user is already logged in
+            if (sessionManager.isUserActive(username)) {
+                out.println("USER_ALREADY_LOGGED_IN");
+                return false;
+            }
+            
             User user = userManager.authenticate(username, password);
             if (user != null) {
                 this.currentUser = user;
                 String token = sessionManager.createSession(user);
+                
+                // Double-check that session creation succeeded (it could fail if user logged in between our check and now)
+                if (token == null) {
+                    out.println("USER_ALREADY_LOGGED_IN");
+                    return false;
+                }
+                
                 out.println("AUTH_SUCCESS");
                 out.println("TOKEN " + token);
                 this.sessionToken = token;
@@ -107,10 +134,24 @@ public class ClientHandler implements ClientHandlerInterface {
             if (registered) {
                 out.println("REGISTER_SUCCESS");
                 // Auto-login after registration
+                
+                // First check if user is already logged in
+                if (sessionManager.isUserActive(username)) {
+                    out.println("USER_ALREADY_LOGGED_IN");
+                    return false;
+                }
+                
                 User user = userManager.authenticate(username, password);
                 if (user != null) {
                     this.currentUser = user;
                     String token = sessionManager.createSession(user);
+                    
+                    // Double-check that session creation succeeded
+                    if (token == null) {
+                        out.println("USER_ALREADY_LOGGED_IN");
+                        return false;
+                    }
+                    
                     out.println("AUTH_SUCCESS");
                     out.println("TOKEN " + token);
                     this.sessionToken = token;
@@ -135,8 +176,21 @@ public class ClientHandler implements ClientHandlerInterface {
             // TODO: Implement proper certificate validation
             User certUser = findUserByCertificate(certificate);
             if (certUser != null) {
+                // Check if user is already logged in
+                if (sessionManager.isUserActive(certUser.getUsername())) {
+                    out.println("USER_ALREADY_LOGGED_IN");
+                    return false;
+                }
+                
                 this.currentUser = certUser;
                 String token = sessionManager.createSession(certUser);
+                
+                // Double-check that session creation succeeded
+                if (token == null) {
+                    out.println("USER_ALREADY_LOGGED_IN");
+                    return false;
+                }
+                
                 out.println("AUTH_SUCCESS");
                 out.println("TOKEN " + token);
                 this.sessionToken = token;
@@ -238,6 +292,11 @@ public class ClientHandler implements ClientHandlerInterface {
                 break;
             case "LOGOUT":
                 leaveCurrentRoom(true);
+                // End the session properly
+                if (sessionToken != null) {
+                    sessionManager.endSession(sessionToken);
+                    sessionToken = null;
+                }
                 closeConnection();
                 break;
             default:
@@ -327,9 +386,18 @@ public class ClientHandler implements ClientHandlerInterface {
 
     private void closeConnection() {
         try {
+            // If we still have a session token, end the session
+            if (sessionToken != null) {
+                System.out.println("Closing connection and ending session for: " + 
+                    (currentUser != null ? currentUser.getUsername() : "unknown user"));
+                sessionManager.endSession(sessionToken);
+                sessionToken = null;
+                currentUser = null;
+            }
+            
             if (out != null) out.close();
             if (in != null) in.close();
-            if (clientSocket != null) clientSocket.close();
+            if (clientSocket != null && !clientSocket.isClosed()) clientSocket.close();
         } catch (IOException e) {
             System.err.println("Error closing connection: " + e.getMessage());
         }
