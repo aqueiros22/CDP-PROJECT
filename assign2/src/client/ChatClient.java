@@ -9,6 +9,19 @@ import java.util.Scanner;
 import java.io.File;
 import java.io.FileReader;
 import java.io.FileWriter;
+import java.util.HashMap;
+import java.util.Map;
+import java.nio.file.Files;
+import java.nio.file.Paths;
+import javax.net.ssl.SSLSocket;
+import javax.net.ssl.SSLSocketFactory;
+import java.io.FileInputStream;
+import java.security.KeyStore;
+import javax.net.ssl.KeyManagerFactory;
+import javax.net.ssl.SSLContext;
+import javax.net.ssl.TrustManagerFactory;
+import java.util.Base64;
+
 public class ChatClient {
     private final String serverAddress;
     private final int serverPort;
@@ -17,24 +30,39 @@ public class ChatClient {
     private BufferedReader in;
     private boolean connected;
     private String sessionToken = null;
+    private String currentUser = null;
     private String currentRoom;
-    private static final String TOKEN_FILE = ".session_token";
+    private static final String TOKENS_DIR = ".session_tokens";
+    private final boolean useSSL;
+    private static final String TRUSTSTORE_PATH = "client.truststore";
+    private static final String TRUSTSTORE_PASSWORD = "password";
 
-    public ChatClient(String serverAddress, int serverPort) {
+    public ChatClient(String serverAddress, int serverPort, boolean useSSL) {
         this.serverAddress = serverAddress;
         this.serverPort = serverPort;
         this.connected = false;
         this.currentRoom = null;
-        this.sessionToken = loadTokenFromFile();
+        this.useSSL = useSSL;
+        
+        // Create tokens directory if it doesn't exist
+        try {
+            Files.createDirectories(Paths.get(TOKENS_DIR));
+        } catch (IOException e) {
+            System.err.println("Failed to create tokens directory: " + e.getMessage());
+        }
+        
+        // Create certs directory for certificate login
+        try {
+            Files.createDirectories(Paths.get(".certs"));
+        } catch (IOException e) {
+            System.err.println("Failed to create certs directory: " + e.getMessage());
+        }
     }
 
     public void start() {
         try {
             // Connect to server
-            socket = new Socket(serverAddress, serverPort);
-            out = new PrintWriter(socket.getOutputStream(), true);
-            in = new BufferedReader(new InputStreamReader(socket.getInputStream()));
-            connected = true;
+            connectToServer();
 
             // Handle user authentication first
             if (!authenticate()) {
@@ -78,6 +106,14 @@ public class ChatClient {
                 } else if (input.equals("leave")) {
                     out.println("LEAVE_ROOM");
                     currentRoom = null;
+                } else if (input.equals("switch-user")) {
+                    // Log out and restart the client with a new login
+                    out.println("LOGOUT");
+                    close();
+                    this.sessionToken = null;
+                    this.currentUser = null;
+                    start();
+                    return;
                 } else {
                     // If in a room, send as a message
                     if (currentRoom != null) {
@@ -95,55 +131,316 @@ public class ChatClient {
             close();
         }
     }
-    private String loadTokenFromFile() {
-        try (BufferedReader reader = new BufferedReader(new FileReader(TOKEN_FILE))) {
+    
+    private void connectToServer() throws IOException {
+        // Close previous connection if it exists
+        if (socket != null) {
+            close();
+        }
+        
+        // Connect to server
+        if (useSSL) {
+            try {
+                socket = createSSLSocket();
+            } catch (Exception e) {
+                System.err.println("Error creating SSL socket: " + e.getMessage());
+                System.err.println("Falling back to regular socket.");
+                socket = new Socket(serverAddress, serverPort);
+            }
+        } else {
+            socket = new Socket(serverAddress, serverPort);
+        }
+        
+        out = new PrintWriter(socket.getOutputStream(), true);
+        in = new BufferedReader(new InputStreamReader(socket.getInputStream()));
+        connected = true;
+    }
+
+    private Socket createSSLSocket() throws Exception {
+        // Load the trust store
+        KeyStore truststore = KeyStore.getInstance("JKS");
+        try (FileInputStream truststoreFile = new FileInputStream(TRUSTSTORE_PATH)) {
+            truststore.load(truststoreFile, TRUSTSTORE_PASSWORD.toCharArray());
+        }
+        
+        // Create trust manager
+        TrustManagerFactory tmf = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm());
+        tmf.init(truststore);
+        
+        // Set up the SSL context
+        SSLContext sslContext = SSLContext.getInstance("TLS");
+        sslContext.init(null, tmf.getTrustManagers(), null);
+        
+        // Create SSL socket factory
+        SSLSocketFactory sslSocketFactory = sslContext.getSocketFactory();
+        
+        // Create SSL socket
+        SSLSocket sslSocket = (SSLSocket) sslSocketFactory.createSocket(serverAddress, serverPort);
+        sslSocket.startHandshake();
+        
+        return sslSocket;
+    }
+
+    private String loadTokenForUser(String username) {
+        try (BufferedReader reader = new BufferedReader(new FileReader(TOKENS_DIR + "/" + username))) {
             return reader.readLine();
         } catch (IOException e) {
             return null;
         }
     }
 
-    private void saveTokenToFile(String token) {
-        try (PrintWriter writer = new PrintWriter(new FileWriter(TOKEN_FILE))) {
+    private void saveTokenForUser(String username, String token) {
+        try (PrintWriter writer = new PrintWriter(new FileWriter(TOKENS_DIR + "/" + username))) {
             writer.println(token);
         } catch (IOException e) {
-            // Ignore
+            System.err.println("Failed to save token: " + e.getMessage());
         }
     }
 
-   private boolean authenticate() throws IOException {
-        String serverPrompt = in.readLine(); // Espera "LOGIN"
+    private boolean authenticate() throws IOException {
+        String serverPrompt = in.readLine(); // Expect "LOGIN"
         if (!"LOGIN".equals(serverPrompt)) return false;
-        if (sessionToken != null) {
-            out.println("TOKEN");
-            out.println(sessionToken);
-            String result = in.readLine();
-            return "AUTH_SUCCESS".equals(result);
-        } else {
-            out.println("USERNAME");
-            String line = in.readLine();
-            if (!"USERNAME".equals(line)) return false;
-            Scanner scanner = new Scanner(System.in);
-            System.out.print("Username: ");
-            String username = scanner.nextLine();
-            out.println(username);
-            line = in.readLine();
-            if (!"PASSWORD".equals(line)) return false;
-            System.out.print("Password: ");
-            String password = scanner.nextLine();
-            out.println(password);
-            line = in.readLine();
-            if ("AUTH_SUCCESS".equals(line)) {
-                // Read token
-                String tokenLine = in.readLine();
-                if (tokenLine != null && tokenLine.startsWith("TOKEN ")) {
-                    sessionToken = tokenLine.substring(6);
-                    saveTokenToFile(sessionToken);
+        
+        Scanner scanner = new Scanner(System.in);
+        boolean authenticationCompleted = false;
+        
+        while (!authenticationCompleted) {
+            System.out.println("1. Login with username/password");
+            System.out.println("2. Choose existing session");
+            System.out.println("3. Register new account");
+            System.out.println("4. Login with certificate");
+            System.out.print("Choice: ");
+            String choice = scanner.nextLine();
+            
+            if (choice.equals("3")) {
+                // Register new user
+                System.out.print("Enter new username: ");
+                String username = scanner.nextLine();
+                System.out.print("Enter new password: ");
+                String password = scanner.nextLine();
+                
+                try {
+                    out.println("REGISTER");
+                    String line = in.readLine();
+                    if (!"USERNAME".equals(line)) return false;
+                    
+                    out.println(username);
+                    line = in.readLine();
+                    if (!"PASSWORD".equals(line)) return false;
+                    
+                    out.println(password);
+                    line = in.readLine();
+                    
+                    if ("REGISTER_SUCCESS".equals(line)) {
+                        System.out.println("Registration successful!");
+                        line = in.readLine(); // Should be AUTH_SUCCESS
+                        if ("AUTH_SUCCESS".equals(line)) {
+                            String tokenLine = in.readLine();
+                            if (tokenLine != null && tokenLine.startsWith("TOKEN ")) {
+                                sessionToken = tokenLine.substring(6);
+                                currentUser = username;
+                                saveTokenForUser(username, sessionToken);
+                                System.out.println("Logged in as " + username);
+                                return true;
+                            }
+                        }
+                    } else {
+                        System.out.println("Registration failed. Username may already exist.");
+                    }
+                } catch (IOException e) {
+                    System.out.println("Connection error: " + e.getMessage());
+                    System.out.println("Reconnecting to server...");
+                    
+                    // Reconnect to server
+                    connectToServer();
+                    serverPrompt = in.readLine(); // Read LOGIN prompt again
+                    if (!"LOGIN".equals(serverPrompt)) return false;
                 }
-                return true;
+                continue;
+            } else if (choice.equals("4")) {
+                // Certificate login
+                File certsDir = new File(".certs");
+                if (!certsDir.exists()) {
+                    certsDir.mkdir();
+                }
+                
+                File[] certFiles = certsDir.listFiles((dir, name) -> name.endsWith(".cert"));
+                if (certFiles == null || certFiles.length == 0) {
+                    System.out.println("No certificates found. Please place your certificate file in the .certs directory.");
+                    continue;
+                }
+                
+                System.out.println("Available certificates:");
+                for (int i = 0; i < certFiles.length; i++) {
+                    System.out.println((i + 1) + ". " + certFiles[i].getName().replace(".cert", ""));
+                }
+                
+                System.out.print("Select a certificate (number) or 0 to go back: ");
+                int certChoice;
+                try {
+                    certChoice = Integer.parseInt(scanner.nextLine());
+                    if (certChoice == 0) {
+                        continue;
+                    }
+                    if (certChoice < 1 || certChoice > certFiles.length) {
+                        System.out.println("Invalid selection.");
+                        continue;
+                    }
+                } catch (NumberFormatException e) {
+                    System.out.println("Invalid input. Please enter a number.");
+                    continue;
+                }
+                
+                try {
+                    String certContent = readCertificateFile(certFiles[certChoice - 1]);
+                    
+                    out.println("CERTIFICATE");
+                    out.println(certContent);
+                    
+                    String result = in.readLine();
+                    if ("AUTH_SUCCESS".equals(result)) {
+                        String tokenLine = in.readLine();
+                        if (tokenLine != null && tokenLine.startsWith("TOKEN ")) {
+                            sessionToken = tokenLine.substring(6);
+                            // Extract username from certificate (simplified)
+                            currentUser = certFiles[certChoice - 1].getName().replace(".cert", "");
+                            saveTokenForUser(currentUser, sessionToken);
+                            System.out.println("Logged in with certificate as " + currentUser);
+                            return true;
+                        }
+                    } else {
+                        System.out.println("Certificate authentication failed.");
+                    }
+                } catch (IOException e) {
+                    System.out.println("Error reading certificate or connection error: " + e.getMessage());
+                    System.out.println("Reconnecting to server...");
+                    
+                    // Reconnect to server
+                    connectToServer();
+                    serverPrompt = in.readLine(); // Read LOGIN prompt again
+                    if (!"LOGIN".equals(serverPrompt)) return false;
+                }
+                continue;
+            } else if (choice.equals("2")) {
+                // List available users
+                File tokensDir = new File(TOKENS_DIR);
+                File[] files = tokensDir.listFiles();
+                if (files == null || files.length == 0) {
+                    System.out.println("No saved sessions found.");
+                    continue; // Go back to login options
+                }
+                
+                System.out.println("Available sessions:");
+                for (int i = 0; i < files.length; i++) {
+                    System.out.println((i + 1) + ". " + files[i].getName());
+                }
+                
+                System.out.print("Select a session (number) or 0 to go back: ");
+                int sessionChoice;
+                try {
+                    sessionChoice = Integer.parseInt(scanner.nextLine());
+                    if (sessionChoice == 0) {
+                        continue; // Go back to login options
+                    }
+                    if (sessionChoice < 1 || sessionChoice > files.length) {
+                        System.out.println("Invalid selection.");
+                        continue; // Go back to login options
+                    }
+                } catch (NumberFormatException e) {
+                    System.out.println("Invalid input. Please enter a number.");
+                    continue; // Go back to login options
+                }
+                
+                currentUser = files[sessionChoice - 1].getName();
+                sessionToken = loadTokenForUser(currentUser);
+                
+                try {
+                    out.println("TOKEN");
+                    out.println(sessionToken);
+                    String result = in.readLine();
+                    if ("AUTH_SUCCESS".equals(result)) {
+                        System.out.println("Logged in as " + currentUser);
+                        return true;
+                    } else {
+                        System.out.println("Session expired. Please log in again.");
+                        // Delete invalid token
+                        new File(TOKENS_DIR + "/" + currentUser).delete();
+                        sessionToken = null;
+                        currentUser = null;
+                        
+                        // Reconnect to server because the connection has been closed
+                        connectToServer();
+                        serverPrompt = in.readLine(); // Read LOGIN prompt again
+                        if (!"LOGIN".equals(serverPrompt)) return false;
+                        
+                        continue; // Go back to login options
+                    }
+                } catch (IOException e) {
+                    System.out.println("Connection error: " + e.getMessage());
+                    System.out.println("Reconnecting to server...");
+                    
+                    // Reconnect to server
+                    connectToServer();
+                    serverPrompt = in.readLine(); // Read LOGIN prompt again
+                    if (!"LOGIN".equals(serverPrompt)) return false;
+                    
+                    continue; // Go back to login options
+                }
+            } else if (choice.equals("1")) {
+                // Normal username/password login
+                try {
+                    out.println("USERNAME");
+                    String line = in.readLine();
+                    if (!"USERNAME".equals(line)) return false;
+                    
+                    System.out.print("Username: ");
+                    String username = scanner.nextLine();
+                    currentUser = username;
+                    
+                    out.println(username);
+                    line = in.readLine();
+                    if (!"PASSWORD".equals(line)) return false;
+                    
+                    System.out.print("Password: ");
+                    String password = scanner.nextLine();
+                    out.println(password);
+                    
+                    line = in.readLine();
+                    if ("AUTH_SUCCESS".equals(line)) {
+                        // Read token
+                        String tokenLine = in.readLine();
+                        if (tokenLine != null && tokenLine.startsWith("TOKEN ")) {
+                            sessionToken = tokenLine.substring(6);
+                            saveTokenForUser(username, sessionToken);
+                        }
+                        System.out.println("Logged in as " + username);
+                        return true;
+                    }
+                    System.out.println("Invalid username or password. Please try again.");
+                    currentUser = null;
+                } catch (IOException e) {
+                    System.out.println("Connection error: " + e.getMessage());
+                    System.out.println("Reconnecting to server...");
+                    
+                    // Reconnect to server
+                    connectToServer();
+                    serverPrompt = in.readLine(); // Read LOGIN prompt again
+                    if (!"LOGIN".equals(serverPrompt)) return false;
+                }
+                continue; // Go back to login options
+            } else {
+                System.out.println("Invalid option. Please enter 1, 2, 3, or 4.");
+                continue;
             }
-            return false;
         }
+        
+        return false;
+    }
+
+    private String readCertificateFile(File certFile) throws IOException {
+        // Read certificate as binary data and encode as Base64
+        byte[] certBytes = Files.readAllBytes(certFile.toPath());
+        return Base64.getEncoder().encodeToString(certBytes);
     }
 
     private void receiveMessages() {
@@ -158,6 +455,9 @@ public class ChatClient {
                 } else if (message.startsWith("ROOM_JOINED ")) {
                     currentRoom = message.substring(12);
                     System.out.println("You joined room: " + currentRoom);
+                } else if (message.startsWith("REJOINED_ROOM ")) {
+                    currentRoom = message.substring(14);
+                    System.out.println("You rejoined room: " + currentRoom);
                 } else if (message.startsWith("ROOM_CREATED ")) {
                     String roomName = message.substring(13);
                     System.out.println("Room created: " + roomName);
@@ -175,7 +475,81 @@ public class ChatClient {
             if (connected) {
                 System.err.println("Connection to server lost: " + e.getMessage());
                 connected = false;
+                
+                // Start automatic reconnection attempts
+                startReconnectionThread();
             }
+        }
+    }
+    
+    private void startReconnectionThread() {
+        Thread reconnectThread = new Thread(() -> {
+            System.out.println("Attempting to reconnect...");
+            
+            // Try to reconnect
+            boolean reconnected = false;
+            int attempts = 0;
+            
+            while (!reconnected && attempts < 30) { // Try for 5 minutes (30 * 10 seconds)
+                try {
+                    Thread.sleep(10000); // Wait 10 seconds between attempts
+                    attempts++;
+                    
+                    System.out.println("Reconnection attempt " + attempts + "...");
+                    
+                    // Try to connect
+                    connectToServer();
+                    
+                    // Try to authenticate with saved token
+                    if (authenticateReconnection()) {
+                        reconnected = true;
+                        System.out.println("Reconnected successfully!");
+                        
+                        // Start a new message receiver thread
+                        Thread receiverThread = new Thread(this::receiveMessages);
+                        receiverThread.start();
+                    } else {
+                        System.out.println("Reconnection failed - authentication error");
+                        close();
+                    }
+                } catch (IOException e) {
+                    System.out.println("Reconnection failed: " + e.getMessage());
+                    close();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    return;
+                }
+            }
+            
+            if (!reconnected) {
+                System.out.println("Failed to reconnect after multiple attempts.");
+                System.out.println("Please restart the client manually.");
+            }
+        });
+        
+        reconnectThread.setDaemon(true);
+        reconnectThread.start();
+    }
+    
+    private boolean authenticateReconnection() throws IOException {
+        String serverPrompt = in.readLine(); // Expect "LOGIN"
+        if (!"LOGIN".equals(serverPrompt)) return false;
+        
+        if (sessionToken != null && currentUser != null) {
+            System.out.println("Attempting automatic reconnection for user: " + currentUser);
+            out.println("TOKEN");
+            out.println(sessionToken);
+            String result = in.readLine();
+            if ("AUTH_SUCCESS".equals(result)) {
+                System.out.println("Session restored for " + currentUser);
+                return true;
+            } else {
+                System.out.println("Session token expired. Automatic reconnection failed.");
+                return false;
+            }
+        } else {
+            System.out.println("No session data available for automatic reconnection.");
+            return false;
         }
     }
 
@@ -187,6 +561,7 @@ public class ChatClient {
         System.out.println("  create <room> - Create a new chat room");
         System.out.println("  create-ai <room> <prompt> - Create a new AI chat room with a prompt");
         System.out.println("  leave - Leave the current room");
+        System.out.println("  switch-user - Log out and log in with a different user");
         System.out.println("  exit - Exit the chat client");
         System.out.println("When in a room, just type your message to send it.");
     }
@@ -205,20 +580,23 @@ public class ChatClient {
     public static void main(String[] args) {
         String serverAddress = "localhost";
         int serverPort = 8080;
+        boolean useSSL = false;
         
-        if (args.length >= 1) {
-            serverAddress = args[0];
-        }
-        
-        if (args.length >= 2) {
-            try {
-                serverPort = Integer.parseInt(args[1]);
-            } catch (NumberFormatException e) {
-                System.err.println("Invalid port number. Using default port 8080.");
+        for (int i = 0; i < args.length; i++) {
+            if (i == 0 && !args[i].startsWith("-")) {
+                serverAddress = args[i];
+            } else if (i == 1 && !args[i].startsWith("-")) {
+                try {
+                    serverPort = Integer.parseInt(args[i]);
+                } catch (NumberFormatException e) {
+                    System.err.println("Invalid port number. Using default port 8080.");
+                }
+            } else if (args[i].equals("-ssl")) {
+                useSSL = true;
             }
         }
         
-        ChatClient client = new ChatClient(serverAddress, serverPort);
+        ChatClient client = new ChatClient(serverAddress, serverPort, useSSL);
         client.start();
     }
 } 

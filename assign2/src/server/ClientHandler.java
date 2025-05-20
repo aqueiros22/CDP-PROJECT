@@ -55,6 +55,7 @@ public class ClientHandler implements ClientHandlerInterface {
         out.println("LOGIN");
         out.flush();
         String line = in.readLine();
+        
         if ("TOKEN".equals(line)) {
             String token = in.readLine();
             User user = sessionManager.getUserByToken(token);
@@ -64,15 +65,7 @@ public class ClientHandler implements ClientHandlerInterface {
                 String lastRoom = sessionManager.getLastRoom(token);
                 out.println("AUTH_SUCCESS");
                 if (lastRoom != null) {
-                    ChatRoom room = roomManager.getRoom(lastRoom);
-                    if (room != null) {
-                        room.addUser(currentUser, this);
-                        currentRoom = room;
-                        out.println("REJOINED_ROOM " + lastRoom);
-                        for (String message : room.getHistory()) {
-                            out.println("HISTORY " + message);
-                        }
-                    }
+                    joinRoom(lastRoom, true);
                 }
                 return true;
             } else {
@@ -92,14 +85,121 @@ public class ClientHandler implements ClientHandlerInterface {
                 out.println("AUTH_SUCCESS");
                 out.println("TOKEN " + token);
                 this.sessionToken = token;
+                
+                // Check if user was previously in a room (in another session)
+                String lastRoom = sessionManager.getLastRoom(token);
+                if (lastRoom != null) {
+                    joinRoom(lastRoom, true);
+                }
+                return true;
+            } else {
+                out.println("AUTH_FAILED");
+                return false;
+            }
+        } else if ("REGISTER".equals(line)) {
+            out.println("USERNAME");
+            out.flush();
+            String username = in.readLine();
+            out.println("PASSWORD");
+            String password = in.readLine();
+            
+            boolean registered = userManager.registerUser(username, password);
+            if (registered) {
+                out.println("REGISTER_SUCCESS");
+                // Auto-login after registration
+                User user = userManager.authenticate(username, password);
+                if (user != null) {
+                    this.currentUser = user;
+                    String token = sessionManager.createSession(user);
+                    out.println("AUTH_SUCCESS");
+                    out.println("TOKEN " + token);
+                    this.sessionToken = token;
+                    return true;
+                }
+                return false;
+            } else {
+                out.println("REGISTER_FAILED");
+                return false;
+            }
+        } else if ("CERTIFICATE".equals(line)) {
+            String certificate = in.readLine();
+            // Validate certificate and find matching user
+            // This is a simplified implementation - in a real system, you would validate
+            // against a certificate authority and use proper X.509 certificates
+            
+            System.out.println("Received certificate, length: " + certificate.length());
+            if (certificate.length() > 20) {
+                System.out.println("First 20 chars: " + certificate.substring(0, 20));
+            }
+            
+            // TODO: Implement proper certificate validation
+            User certUser = findUserByCertificate(certificate);
+            if (certUser != null) {
+                this.currentUser = certUser;
+                String token = sessionManager.createSession(certUser);
+                out.println("AUTH_SUCCESS");
+                out.println("TOKEN " + token);
+                this.sessionToken = token;
+                
+                String lastRoom = sessionManager.getLastRoom(token);
+                if (lastRoom != null) {
+                    joinRoom(lastRoom, true);
+                }
                 return true;
             } else {
                 out.println("AUTH_FAILED");
                 return false;
             }
         }
+        
         out.println("AUTH_FAILED");
         return false;
+    }
+    
+    private User findUserByCertificate(String certificate) {
+        // In a real implementation, this would validate the certificate
+        // against a certificate authority and extract the user information
+        
+        System.out.println("Looking for certificate match...");
+        System.out.println("Certificate length: " + certificate.length());
+        
+        // Try to decode if the certificate is Base64 encoded
+        String certToCompare = certificate;
+        
+        // Output first part of certificate for debugging
+        if (certificate.length() > 20) {
+            System.out.println("First 20 chars of received cert: " + certificate.substring(0, 20));
+        }
+        
+        for (String username : userManager.getAllUsernames()) {
+            User user = userManager.getUser(username);
+            System.out.println("Checking user: " + username);
+            if (user != null && user.hasCertificate()) {
+                String storedCert = user.getCertificate();
+                System.out.println("  User has certificate, length: " + storedCert.length());
+                
+                // Output first part of stored certificate for debugging
+                if (storedCert.length() > 20) {
+                    System.out.println("  First 20 chars of stored cert: " + storedCert.substring(0, 20));
+                }
+                
+                // Exact comparison
+                if (storedCert.equals(certToCompare)) {
+                    System.out.println("  Certificate match found!");
+                    return user;
+                }
+                
+                // Try trimming in case of whitespace issues
+                if (storedCert.trim().equals(certToCompare.trim())) {
+                    System.out.println("  Certificate match found after trimming!");
+                    return user;
+                }
+                
+                System.out.println("  No exact match for user: " + username);
+            }
+        }
+        System.out.println("No certificate match found for any user.");
+        return null;
     }
 
     private void processCommand(String command) throws IOException {
@@ -112,7 +212,7 @@ public class ClientHandler implements ClientHandlerInterface {
                 break;
             case "JOIN_ROOM":
                 if (parts.length > 1) {
-                    joinRoom(parts[1]);
+                    joinRoom(parts[1], false);
                 }
                 break;
             case "CREATE_ROOM":
@@ -154,6 +254,10 @@ public class ClientHandler implements ClientHandlerInterface {
     }
 
     private void joinRoom(String roomName) {
+        joinRoom(roomName, false);
+    }
+    
+    private void joinRoom(String roomName, boolean isReconnection) {
         leaveCurrentRoom(true);
         ChatRoom room = roomManager.getRoom(roomName);
         if (room == null) {
@@ -162,7 +266,7 @@ public class ClientHandler implements ClientHandlerInterface {
         }
         room.addUser(currentUser, this);
         currentRoom = room;
-        // Atualize o SessionManager com a sala atual
+        // Update SessionManager with current room
         if (sessionToken != null) {
             sessionManager.setLastRoom(sessionToken, roomName);
         }
@@ -170,15 +274,22 @@ public class ClientHandler implements ClientHandlerInterface {
         for (String message : room.getHistory()) {
             out.println("HISTORY " + message);
         }
-        room.broadcastMessage("[" + currentUser.getUsername() + " enters the room]");
+        if (!isReconnection) {
+            room.broadcastMessage("[" + currentUser.getUsername() + " enters the room]");
+        } else {
+            room.broadcastMessage("[" + currentUser.getUsername() + " reconnected to the room]");
+        }
     }
 
     private void leaveCurrentRoom(boolean explicit) {
         if (currentRoom != null && currentUser != null) {
             currentRoom.removeUser(currentUser);
             currentRoom.broadcastMessage("[" + currentUser.getUsername() + " leaves the room]");
-            if (explicit && sessionToken != null) {
-                sessionManager.setLastRoom(sessionToken, null);
+            if (explicit) {
+                // Only clear the room association if explicit logout or room change
+                if (sessionToken != null) {
+                    sessionManager.setLastRoom(sessionToken, null);
+                }
             }
             currentRoom = null;
         }
