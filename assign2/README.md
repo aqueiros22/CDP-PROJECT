@@ -22,17 +22,18 @@ This chat application provides a secure way for users to communicate in real-tim
 
 ## Running the Application
 
+### Compiling the Application
+
+```
+javac -d bin src/server/*.java src/client/*.java
+```
+
 ### Server
 
 Start the server with optional SSL support:
 
 ```
-java server.ChatServer [port] [-ssl]
-```
-
-Example:
-```
-java server.ChatServer 8080 -ssl
+java -cp bin server.ChatServer 8080 -ssl
 ```
 
 ### Client
@@ -40,12 +41,7 @@ java server.ChatServer 8080 -ssl
 Start the client:
 
 ```
-java client.ChatClient [server_address] [port] [-ssl]
-```
-
-Example:
-```
-java client.ChatClient localhost 8080 -ssl
+java -cp bin client.ChatClient localhost 8080 -ssl
 ```
 
 ## Setting Up SSL
@@ -75,7 +71,7 @@ keytool -exportcert -alias [username] -file [username].cert -keystore [username]
 4. Associate the certificate with the user 
 
 ```
-java -cp bin server.CertificateRegistration [user] .certs\Antonio.cert
+java -cp bin server.CertificateRegistration [user] .certs\[User].cert
 ```
 
 ## Commands
