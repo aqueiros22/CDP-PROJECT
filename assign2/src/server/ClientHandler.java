@@ -74,6 +74,8 @@ public class ClientHandler implements ClientHandlerInterface {
             if (user != null) {
                 this.currentUser = user;
                 this.sessionToken = token;
+                
+                // Se o login for com token, entrar na sala anterior
                 String lastRoom = sessionManager.getLastRoom(token);
                 out.println("AUTH_SUCCESS");
                 if (lastRoom != null) {
@@ -100,11 +102,12 @@ public class ClientHandler implements ClientHandlerInterface {
                 out.println("TOKEN " + token);
                 this.sessionToken = token;
                 
-                // Check if user was previously in a room (in another session)
-                String lastRoom = sessionManager.getLastRoom(token);
-                if (lastRoom != null) {
-                    joinRoom(lastRoom, true);
-                }
+                // Não entrar automaticamente em sala quando login for por username/password
+                // String lastRoom = sessionManager.getLastRoom(token);
+                // if (lastRoom != null) {
+                //     joinRoom(lastRoom, true);
+                // }
+                
                 return true;
             } else {
                 out.println("AUTH_FAILED");
@@ -128,6 +131,9 @@ public class ClientHandler implements ClientHandlerInterface {
                     out.println("AUTH_SUCCESS");
                     out.println("TOKEN " + token);
                     this.sessionToken = token;
+                    
+                    // Não entrar automaticamente em sala quando o login for por registro
+                    
                     return true;
                 }
                 return false;
@@ -156,10 +162,12 @@ public class ClientHandler implements ClientHandlerInterface {
                 out.println("TOKEN " + token);
                 this.sessionToken = token;
                 
-                String lastRoom = sessionManager.getLastRoom(token);
-                if (lastRoom != null) {
-                    joinRoom(lastRoom, true);
-                }
+                // Não entrar automaticamente em sala quando o login for por certificado
+                // String lastRoom = sessionManager.getLastRoom(token);
+                // if (lastRoom != null) {
+                //     joinRoom(lastRoom, true);
+                // }
+                
                 return true;
             } else {
                 out.println("AUTH_FAILED");
@@ -297,7 +305,9 @@ public class ClientHandler implements ClientHandlerInterface {
         if (!isReconnection) {
             room.broadcastMessage("[" + currentUser.getUsername() + " enters the room]");
         } else {
+                      
             room.broadcastMessage("[" + currentUser.getUsername() + " reconnected to the room]");
+        
         }
     }
 

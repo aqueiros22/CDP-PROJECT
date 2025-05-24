@@ -75,8 +75,18 @@ public class ChatClient {
             Thread receiverThread = new Thread(this::receiveMessages);
             receiverThread.start();
 
+            // Pequena pausa para garantir que mensagens de reconexão sejam exibidas antes da ajuda
+            try {
+                Thread.sleep(500);
+            } catch (InterruptedException e) {
+                // Ignorar interrupção
+            }
+            
             // Main command loop
             Scanner scanner = new Scanner(System.in);
+            
+            // Mostrar os comandos de ajuda após todas as mensagens de reconexão
+            System.out.println("\n"); // Linha em branco para separar melhor
             displayHelp();
             
             while (connected) {
@@ -364,6 +374,42 @@ public class ChatClient {
                     String result = in.readLine();
                     if ("AUTH_SUCCESS".equals(result)) {
                         System.out.println("Logged in as " + currentUser);
+                        
+                        // Com login por token, podemos ser automaticamente colocados em uma sala
+                        // Vamos tentar ler possíveis mensagens ROOM_JOINED
+                        try {
+                            socket.setSoTimeout(1000); // Timeout de 1 segundo
+                            String roomMessage = in.readLine();
+                            if (roomMessage != null && roomMessage.startsWith("ROOM_JOINED ")) {
+                                currentRoom = roomMessage.substring(12);
+                              
+                                System.out.println("Reconnected to room: " + currentRoom);
+                               
+                                
+                                // Ler possíveis mensagens de histórico
+                                while (true) {
+                                    socket.setSoTimeout(500); // Timeout menor para mensagens subsequentes
+                                    try {
+                                        String historyMessage = in.readLine();
+                                        if (historyMessage != null && historyMessage.startsWith("HISTORY ")) {
+                                            System.out.println(historyMessage.substring(8));
+                                        } else {
+                                            // Se não for mensagem de histórico, retornamos à leitura normal
+                                            break;
+                                        }
+                                    } catch (Exception e) {
+                                        // Timeout, sem mais mensagens de história para ler
+                                        break;
+                                    }
+                                }
+                            }
+                        } catch (Exception e) {
+                            // Timeout, não entramos em nenhuma sala
+                            currentRoom = null;
+                        } finally {
+                            socket.setSoTimeout(0); // Voltar para bloqueio infinito
+                        }
+                        
                         return true;
                     } else if ("USER_ALREADY_LOGGED_IN".equals(result)) {
                         System.out.println("That user is already logged in on another session. Please try again later.");
@@ -536,7 +582,19 @@ public class ChatClient {
                         Thread receiverThread = new Thread(this::receiveMessages);
                         receiverThread.start();
                         
-                        System.out.println("Reconnected to server successfully!");
+                        System.out.println("Reconectado ao servidor com sucesso!");
+                        
+                        // Pequena pausa para garantir que mensagens de reconexão sejam exibidas
+                        try {
+                            Thread.sleep(1000);
+                        } catch (InterruptedException e) {
+                            // Ignorar interrupção
+                        }
+                        
+                        // Exibir os comandos de ajuda após a reconexão bem-sucedida
+                        System.out.println("\n"); // Linha em branco para separar melhor
+                        displayHelp();
+                        
                         reconnected = true;
                     } else {
                         System.out.println("Authentication failed during reconnection.");
@@ -576,6 +634,42 @@ public class ChatClient {
             if ("AUTH_SUCCESS".equals(response)) {
                 System.out.println("Session restored successfully!");
                 connected = true;
+                
+                // Quando reconecta com token, o servidor pode nos colocar em uma sala anterior
+                // Vamos aguardar até 1 segundo por uma possível mensagem ROOM_JOINED
+                try {
+                    socket.setSoTimeout(1000); // Timeout de 1 segundo
+                    String roomMessage = in.readLine();
+                    if (roomMessage != null && roomMessage.startsWith("ROOM_JOINED ")) {
+                        currentRoom = roomMessage.substring(12);
+                       
+                        System.out.println("Reconnected to room: " + currentRoom);
+                       
+                        
+                        // Ler possíveis mensagens de histórico
+                        while (true) {
+                            socket.setSoTimeout(500); // Timeout menor para mensagens subsequentes
+                            try {
+                                String historyMessage = in.readLine();
+                                if (historyMessage != null && historyMessage.startsWith("HISTORY ")) {
+                                    System.out.println(historyMessage.substring(8));
+                                } else {
+                                    // Se não for mensagem de histórico, retornamos à leitura normal
+                                    break;
+                                }
+                            } catch (Exception e) {
+                                // Timeout, sem mais mensagens de história para ler
+                                break;
+                            }
+                        }
+                    }
+                } catch (Exception e) {
+                    // Timeout, não entramos em nenhuma sala
+                    currentRoom = null;
+                } finally {
+                    socket.setSoTimeout(0); // Voltar para bloqueio infinito
+                }
+                
                 return true;
             } else if ("USER_ALREADY_LOGGED_IN".equals(response)) {
                 System.out.println("User is already logged in with another session.");
@@ -603,6 +697,7 @@ public class ChatClient {
         System.out.println("  switch-user - Log out and log in with a different user");
         System.out.println("  exit - Exit the chat client");
         System.out.println("When in a room, just type your message to send it.");
+        System.out.println("=================================================");
     }
 
     private void close() {
