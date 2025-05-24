@@ -41,13 +41,18 @@ public class LLMConnector {
                 }
             }
 
-            // Parse JSON response (simplified)
             String jsonResponse = response.toString();
-            // Extract the response text from the JSON
-            // In a real implementation, use a proper JSON parser
+
+            
             int startIndex = jsonResponse.indexOf("\"response\":\"") + 12;
-            int endIndex = jsonResponse.indexOf("\"", startIndex);
-            return jsonResponse.substring(startIndex, endIndex);
+            int endIndex = jsonResponse.indexOf("\",", startIndex); // tenta encontrar o fim do campo
+            if (endIndex == -1) {
+                endIndex = jsonResponse.lastIndexOf("\""); // fallback
+            }
+            String rawResponse = jsonResponse.substring(startIndex, endIndex);
+            return rawResponse.replace("\\n", " ").replace("\\t", " ").replace("\\\"", " ").replace("\n", " ").replace("\r", " ");
+            
+
 
         } catch (IOException e) {
             System.err.println("Error connecting to LLM: " + e.getMessage());
