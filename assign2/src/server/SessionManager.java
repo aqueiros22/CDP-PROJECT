@@ -194,38 +194,7 @@ public class SessionManager {
         }
     }
 
-    // Force logout any existing sessions for a user
-    private void forceLogoutExistingUserSessions(String username) {
-        /* Comentando todo o método para permitir múltiplas sessões
-        if (username == null) return;
-        
-        String lowercaseUsername = username.toLowerCase();
-        Set<String> tokensToRemove = new HashSet<>();
-        
-        // Find all existing sessions for this user
-        for (Map.Entry<String, SessionInfo> entry : tokenToSession.entrySet()) {
-            if (entry.getValue().user.getUsername().toLowerCase().equals(lowercaseUsername)) {
-                tokensToRemove.add(entry.getKey());
-            }
-        }
-        
-        // Remove all found sessions
-        for (String tokenToRemove : tokensToRemove) {
-            System.out.println("FORCE LOGOUT: Removing existing session for user '" + username + "'");
-            tokenToSession.remove(tokenToRemove);
-        }
-        
-        // Remove from active users
-        for (String activeUser : new HashSet<>(activeUsers)) {
-            if (activeUser.toLowerCase().equals(lowercaseUsername)) {
-                activeUsers.remove(activeUser);
-                System.out.println("FORCE LOGOUT: Removed user '" + activeUser + "' from active users");
-            }
-        }
-        */
-        // Método desativado para permitir múltiplas sessões
-        System.out.println("Método forceLogoutExistingUserSessions desativado - permitindo múltiplas sessões para: " + username);
-    }
+
 
     public String createSession(User user) {
         String token = UUID.randomUUID().toString();
@@ -235,11 +204,10 @@ public class SessionManager {
             return null;
         }
         
-        // Agora realmente comentamos a linha que força logout em vez de apenas adicionar um comentário
+
         
         lock.writeLock().lock();
         try {
-            // forceLogoutExistingUserSessions(user.getUsername());  // Comentado para permitir múltiplas sessões
             
             // Add user to active users
             activeUsers.add(user.getUsername());
@@ -357,31 +325,6 @@ public class SessionManager {
                 return null;
             }
             
-            // Código que forçava logout de outras sessões do mesmo usuário foi removido aqui
-            // O código original estava:
-            /* 
-            // Force logout any other sessions for this user
-            String username = info.user.getUsername();
-            Set<String> tokensToRemove = new HashSet<>();
-            
-            // Find all other sessions for this user
-            for (Map.Entry<String, SessionInfo> entry : tokenToSession.entrySet()) {
-                if (entry.getKey().equals(token)) {
-                    // Skip the current token
-                    continue;
-                }
-                
-                if (entry.getValue().user.getUsername().toLowerCase().equals(username.toLowerCase())) {
-                    tokensToRemove.add(entry.getKey());
-                }
-            }
-            
-            // Remove any found sessions
-            for (String tokenToRemove : tokensToRemove) {
-                System.out.println("FORCE LOGOUT: Removing other session for user '" + username + "'");
-                tokenToSession.remove(tokenToRemove);
-            }
-            */
             
             // Extend session lifetime
             refreshSession(token);
