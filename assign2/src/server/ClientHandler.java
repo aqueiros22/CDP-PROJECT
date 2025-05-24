@@ -17,6 +17,7 @@ public class ClientHandler implements ClientHandlerInterface {
     private User currentUser;
     private ChatRoom currentRoom;
     private String sessionToken;
+    private boolean isNormalDisconnect = false;
 
     public ClientHandler(Socket socket, UserManager userManager, RoomManager roomManager, SessionManager sessionManager) {
         this.clientSocket = socket;
@@ -35,6 +36,7 @@ public class ClientHandler implements ClientHandlerInterface {
 
             // Authentication phase
             if (!authenticate()) {
+                isNormalDisconnect = true;
                 closeConnection();
                 return;
             }
@@ -44,10 +46,13 @@ public class ClientHandler implements ClientHandlerInterface {
             while ((inputLine = in.readLine()) != null) {
                 processCommand(inputLine);
             }
+            
+            isNormalDisconnect = true;
+            
         } catch (SocketTimeoutException e) {
             System.err.println("Client timed out: " + e.getMessage());
         } catch (IOException e) {
-            System.err.println("Client disconnected: " + e.getMessage());
+            System.err.println("Client disconnected unexpectedly: " + e.getMessage());
         } catch (Exception e) {
             System.err.println("Error handling client: " + e.getMessage());
         } finally {
@@ -67,12 +72,6 @@ public class ClientHandler implements ClientHandlerInterface {
             // Check if the token is valid
             User user = sessionManager.getUserByToken(token);
             if (user != null) {
-                // Check if another session is active with this username (not using this token)
-                if (sessionManager.isUserActiveWithOtherToken(user.getUsername(), token)) {
-                    out.println("USER_ALREADY_LOGGED_IN");
-                    return false;
-                }
-                
                 this.currentUser = user;
                 this.sessionToken = token;
                 String lastRoom = sessionManager.getLastRoom(token);
@@ -92,22 +91,10 @@ public class ClientHandler implements ClientHandlerInterface {
             out.println("PASSWORD");
             String password = in.readLine();
             
-            // First check if user is already logged in
-            if (sessionManager.isUserActive(username)) {
-                out.println("USER_ALREADY_LOGGED_IN");
-                return false;
-            }
-            
             User user = userManager.authenticate(username, password);
             if (user != null) {
                 this.currentUser = user;
                 String token = sessionManager.createSession(user);
-                
-                // Double-check that session creation succeeded (it could fail if user logged in between our check and now)
-                if (token == null) {
-                    out.println("USER_ALREADY_LOGGED_IN");
-                    return false;
-                }
                 
                 out.println("AUTH_SUCCESS");
                 out.println("TOKEN " + token);
@@ -133,24 +120,10 @@ public class ClientHandler implements ClientHandlerInterface {
             boolean registered = userManager.registerUser(username, password);
             if (registered) {
                 out.println("REGISTER_SUCCESS");
-                // Auto-login after registration
-                
-                // First check if user is already logged in
-                if (sessionManager.isUserActive(username)) {
-                    out.println("USER_ALREADY_LOGGED_IN");
-                    return false;
-                }
-                
                 User user = userManager.authenticate(username, password);
                 if (user != null) {
                     this.currentUser = user;
                     String token = sessionManager.createSession(user);
-                    
-                    // Double-check that session creation succeeded
-                    if (token == null) {
-                        out.println("USER_ALREADY_LOGGED_IN");
-                        return false;
-                    }
                     
                     out.println("AUTH_SUCCESS");
                     out.println("TOKEN " + token);
@@ -176,20 +149,8 @@ public class ClientHandler implements ClientHandlerInterface {
             // TODO: Implement proper certificate validation
             User certUser = findUserByCertificate(certificate);
             if (certUser != null) {
-                // Check if user is already logged in
-                if (sessionManager.isUserActive(certUser.getUsername())) {
-                    out.println("USER_ALREADY_LOGGED_IN");
-                    return false;
-                }
-                
                 this.currentUser = certUser;
                 String token = sessionManager.createSession(certUser);
-                
-                // Double-check that session creation succeeded
-                if (token == null) {
-                    out.println("USER_ALREADY_LOGGED_IN");
-                    return false;
-                }
                 
                 out.println("AUTH_SUCCESS");
                 out.println("TOKEN " + token);
@@ -292,7 +253,7 @@ public class ClientHandler implements ClientHandlerInterface {
                 break;
             case "LOGOUT":
                 leaveCurrentRoom(true);
-                // End the session properly
+                isNormalDisconnect = true;
                 if (sessionToken != null) {
                     sessionManager.endSession(sessionToken);
                     sessionToken = null;
@@ -386,13 +347,21 @@ public class ClientHandler implements ClientHandlerInterface {
 
     private void closeConnection() {
         try {
-            // If we still have a session token, end the session
+            // Se ainda temos um token de sessão, terminar a sessão apenas se for uma desconexão normal
             if (sessionToken != null) {
-                System.out.println("Closing connection and ending session for: " + 
-                    (currentUser != null ? currentUser.getUsername() : "unknown user"));
-                sessionManager.endSession(sessionToken);
-                sessionToken = null;
-                currentUser = null;
+                if (isNormalDisconnect) {
+                    System.out.println("Normal disconnect - Ending session for: " + 
+                        (currentUser != null ? currentUser.getUsername() : "unknown user"));
+                    sessionManager.endSession(sessionToken);
+                    sessionToken = null;
+                    currentUser = null;
+                } else {
+                    System.out.println("Unexpected disconnect - Preserving session for: " + 
+                        (currentUser != null ? currentUser.getUsername() : "unknown user") + 
+                        " to allow reconnection");
+                    // Não fazer nada com o token para permitir reconexão
+                    System.out.println("Session token preserved: " + sessionToken.substring(0, 8) + "...");
+                }
             }
             
             if (out != null) out.close();

@@ -196,6 +196,7 @@ public class SessionManager {
 
     // Force logout any existing sessions for a user
     private void forceLogoutExistingUserSessions(String username) {
+        /* Comentando todo o método para permitir múltiplas sessões
         if (username == null) return;
         
         String lowercaseUsername = username.toLowerCase();
@@ -221,6 +222,9 @@ public class SessionManager {
                 System.out.println("FORCE LOGOUT: Removed user '" + activeUser + "' from active users");
             }
         }
+        */
+        // Método desativado para permitir múltiplas sessões
+        System.out.println("Método forceLogoutExistingUserSessions desativado - permitindo múltiplas sessões para: " + username);
     }
 
     public String createSession(User user) {
@@ -231,13 +235,11 @@ public class SessionManager {
             return null;
         }
         
-        // Convert to lowercase for case-insensitive comparison
-        String lowercaseUsername = user.getUsername().toLowerCase();
+        // Agora realmente comentamos a linha que força logout em vez de apenas adicionar um comentário
         
         lock.writeLock().lock();
         try {
-            // Force logout any existing sessions for this user
-            forceLogoutExistingUserSessions(user.getUsername());
+            // forceLogoutExistingUserSessions(user.getUsername());  // Comentado para permitir múltiplas sessões
             
             // Add user to active users
             activeUsers.add(user.getUsername());
@@ -355,6 +357,9 @@ public class SessionManager {
                 return null;
             }
             
+            // Código que forçava logout de outras sessões do mesmo usuário foi removido aqui
+            // O código original estava:
+            /* 
             // Force logout any other sessions for this user
             String username = info.user.getUsername();
             Set<String> tokensToRemove = new HashSet<>();
@@ -376,6 +381,7 @@ public class SessionManager {
                 System.out.println("FORCE LOGOUT: Removing other session for user '" + username + "'");
                 tokenToSession.remove(tokenToRemove);
             }
+            */
             
             // Extend session lifetime
             refreshSession(token);
@@ -402,7 +408,19 @@ public class SessionManager {
     public boolean isUserActiveWithOtherToken(String username, String currentToken) {
         if (username == null) return false;
         
-        // Always return false - instead, any attempt to use a token will force out other sessions
-        return false;
+        String lowercaseUsername = username.toLowerCase();
+        lock.readLock().lock();
+        try {
+            // Verificar se o usuário tem outras sessões além da atual
+            for (Map.Entry<String, SessionInfo> entry : tokenToSession.entrySet()) {
+                if (!entry.getKey().equals(currentToken) && 
+                    entry.getValue().user.getUsername().toLowerCase().equals(lowercaseUsername)) {
+                    return true; // Usuário está ativo com outro token
+                }
+            }
+            return false; // Não há outras sessões para este usuário
+        } finally {
+            lock.readLock().unlock();
+        }
     }
 }

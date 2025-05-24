@@ -461,83 +461,100 @@ public class ChatClient {
         try {
             String message;
             while (connected && (message = in.readLine()) != null) {
-                if (message.startsWith("ROOM_LIST_START")) {
+                if (message.startsWith("MESSAGE ")) {
+                    String content = message.substring(8);
+                    System.out.println(content);
+                } else if (message.startsWith("ROOM_JOINED ")) {
+                    currentRoom = message.substring(12);
+                    System.out.println("You joined room: " + currentRoom);
+                } else if (message.equals("ROOM_LEFT")) {
+                    System.out.println("You left the room.");
+                    currentRoom = null;
+                } else if (message.startsWith("HISTORY ")) {
+                    System.out.println(message.substring(8));
+                } else if (message.startsWith("ROOM_LIST_START")) {
                     System.out.println("Available rooms:");
                     while (!(message = in.readLine()).equals("ROOM_LIST_END")) {
                         System.out.println("- " + message);
                     }
-                } else if (message.startsWith("ROOM_JOINED ")) {
-                    currentRoom = message.substring(12);
-                    System.out.println("You joined room: " + currentRoom);
-                } else if (message.startsWith("REJOINED_ROOM ")) {
-                    currentRoom = message.substring(14);
-                    System.out.println("You rejoined room: " + currentRoom);
-                } else if (message.startsWith("ROOM_CREATED ")) {
-                    String roomName = message.substring(13);
-                    System.out.println("Room created: " + roomName);
-                } else if (message.startsWith("HISTORY ")) {
-                    System.out.println(message.substring(8));
-                } else if (message.startsWith("MESSAGE ")) {
-                    System.out.println(message.substring(8));
                 } else if (message.equals("ROOM_NOT_FOUND")) {
                     System.out.println("Room not found. Try creating it first.");
                 } else if (message.equals("ROOM_EXISTS")) {
                     System.out.println("Room already exists. Try joining it instead.");
+                } else if (message.startsWith("ROOM_CREATED ")) {
+                    String roomName = message.substring(13);
+                    System.out.println("Room created: " + roomName);
                 }
             }
-        } catch (IOException e) {
+            
+            // Se saímos do loop porque in.readLine() retornou null (conexão fechada normalmente)
+            // mas ainda estamos "connected", tentar reconectar
             if (connected) {
-                System.err.println("Connection to server lost: " + e.getMessage());
+                System.out.println("Server closed the connection gracefully. Attempting to reconnect...");
+                connected = false;
+                // Tentar reconectar apenas se ainda temos um token de sessão
+                if (sessionToken != null) {
+                    startReconnectionThread();
+                }
+            }
+            
+        } catch (IOException e) {
+            // Reconectar apenas se não foi um logout explícito
+            if (connected) {
+                System.err.println("Connection to server lost unexpectedly: " + e.getMessage());
+                System.err.println("Attempting to reconnect...");
                 connected = false;
                 
-                // Start automatic reconnection attempts
-                startReconnectionThread();
+                // Iniciar thread de reconexão apenas se não foi um logout explícito e temos um token
+                if (sessionToken != null) {
+                    startReconnectionThread();
+                }
+            } else {
+                System.out.println("Connection closed by client.");
             }
         }
     }
     
     private void startReconnectionThread() {
         Thread reconnectThread = new Thread(() -> {
-            System.out.println("Attempting to reconnect...");
-            
-            // Try to reconnect
             boolean reconnected = false;
             int attempts = 0;
+            final int maxAttempts = 5;
             
-            while (!reconnected && attempts < 30) { // Try for 5 minutes (30 * 10 seconds)
+            while (!reconnected && attempts < maxAttempts) {
                 try {
-                    Thread.sleep(10000); // Wait 10 seconds between attempts
                     attempts++;
+                    System.out.println("Reconnection attempt " + attempts + " of " + maxAttempts + "...");
+                    Thread.sleep(3000); // Esperar 3 segundos entre tentativas
                     
-                    System.out.println("Reconnection attempt " + attempts + "...");
-                    
-                    // Try to connect
+                    // Reconectar ao servidor
                     connectToServer();
                     
-                    // Try to authenticate with saved token
+                    // Autenticar usando o token armazenado
                     if (authenticateReconnection()) {
-                        reconnected = true;
-                        System.out.println("Reconnected successfully!");
-                        
-                        // Start a new message receiver thread
+                        // Iniciar uma nova thread de recepção
                         Thread receiverThread = new Thread(this::receiveMessages);
                         receiverThread.start();
+                        
+                        System.out.println("Reconnected to server successfully!");
+                        reconnected = true;
                     } else {
-                        System.out.println("Reconnection failed - authentication error");
-                        close();
+                        System.out.println("Authentication failed during reconnection.");
+                        socket.close();
                     }
-                } catch (IOException e) {
-                    System.out.println("Reconnection failed: " + e.getMessage());
-                    close();
-                } catch (InterruptedException e) {
-                    Thread.currentThread().interrupt();
-                    return;
+                } catch (Exception e) {
+                    System.err.println("Reconnection attempt failed: " + e.getMessage());
                 }
             }
             
             if (!reconnected) {
-                System.out.println("Failed to reconnect after multiple attempts.");
-                System.out.println("Please restart the client manually.");
+                System.out.println("Could not reconnect after " + maxAttempts + " attempts.");
+                System.out.println("Please restart the client and login again.");
+                
+                // Limpar sessão local se não conseguirmos reconectar
+                sessionToken = null;
+                currentUser = null;
+                connected = false;
             }
         });
         
@@ -546,25 +563,33 @@ public class ChatClient {
     }
     
     private boolean authenticateReconnection() throws IOException {
-        String serverPrompt = in.readLine(); // Expect "LOGIN"
+        String serverPrompt = in.readLine(); // Esperar "LOGIN"
         if (!"LOGIN".equals(serverPrompt)) return false;
         
+        // Tentativa de autenticação com o token existente
         if (sessionToken != null && currentUser != null) {
-            System.out.println("Attempting automatic reconnection for user: " + currentUser);
+            System.out.println("Attempting to reconnect as " + currentUser + "...");
             out.println("TOKEN");
             out.println(sessionToken);
-            String result = in.readLine();
-            if ("AUTH_SUCCESS".equals(result)) {
-                System.out.println("Session restored for " + currentUser);
+            
+            String response = in.readLine();
+            if ("AUTH_SUCCESS".equals(response)) {
+                System.out.println("Session restored successfully!");
+                connected = true;
                 return true;
+            } else if ("USER_ALREADY_LOGGED_IN".equals(response)) {
+                System.out.println("User is already logged in with another session.");
+                return false;
             } else {
-                System.out.println("Session token expired. Automatic reconnection failed.");
+                System.out.println("Session token is no longer valid.");
+                // Limpar token inválido
+                sessionToken = null;
+                currentUser = null;
                 return false;
             }
-        } else {
-            System.out.println("No session data available for automatic reconnection.");
-            return false;
         }
+        
+        return false;
     }
 
     private void displayHelp() {
