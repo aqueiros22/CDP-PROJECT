@@ -255,6 +255,15 @@ public class ChatClient {
                             }
                         } else if ("USER_ALREADY_LOGGED_IN".equals(line)) {
                             System.out.println("That user is already logged in on another session. Please try again later.");
+                            // Read additional error message
+                            try {
+                                String errorMessage = in.readLine();
+                                if (errorMessage != null) {
+                                    System.out.println(errorMessage);
+                                }
+                            } catch (IOException e) {
+                                // Ignore if can't read additional message
+                            }
                         }
                     } else {
                         System.out.println("Registration failed. Username may already exist.");
@@ -322,6 +331,15 @@ public class ChatClient {
                         }
                     } else if ("USER_ALREADY_LOGGED_IN".equals(result)) {
                         System.out.println("That user is already logged in on another session. Please try again later.");
+                        // Read additional error message
+                        try {
+                            String errorMessage = in.readLine();
+                            if (errorMessage != null) {
+                                System.out.println(errorMessage);
+                            }
+                        } catch (IOException e) {
+                            // Ignore if can't read additional message
+                        }
                     } else {
                         System.out.println("Certificate authentication failed.");
                     }
@@ -413,7 +431,15 @@ public class ChatClient {
                         return true;
                     } else if ("USER_ALREADY_LOGGED_IN".equals(result)) {
                         System.out.println("That user is already logged in on another session. Please try again later.");
-                      
+                        // Read additional error message
+                        try {
+                            String errorMessage = in.readLine();
+                            if (errorMessage != null) {
+                                System.out.println(errorMessage);
+                            }
+                        } catch (IOException e) {
+                            // Ignore if can't read additional message
+                        }
                     } else {
                         System.out.println("Session expired. Please log in again.");
                         // Delete invalid token
@@ -470,6 +496,15 @@ public class ChatClient {
                         return true;
                     } else if ("USER_ALREADY_LOGGED_IN".equals(line)) {
                         System.out.println("That user is already logged in on another session. Please try again later.");
+                        // Read additional error message
+                        try {
+                            String errorMessage = in.readLine();
+                            if (errorMessage != null) {
+                                System.out.println(errorMessage);
+                            }
+                        } catch (IOException e) {
+                            // Ignore if can't read additional message
+                        }
                         currentUser = null;
                     } else {
                         System.out.println("Invalid username or password. Please try again.");

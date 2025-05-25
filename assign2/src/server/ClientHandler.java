@@ -99,6 +99,13 @@ public class ClientHandler implements ClientHandlerInterface {
             out.println("PASSWORD");
             String password = in.readLine();
             
+            // Check if user is already logged in
+            if (sessionManager.isUserActive(username)) {
+                out.println("USER_ALREADY_LOGGED_IN");
+                out.println("already log in, please log out first and try again");
+                return false;
+            }
+            
             User user = userManager.authenticate(username, password);
             if (user != null) {
                 this.currentUser = user;
@@ -125,6 +132,13 @@ public class ClientHandler implements ClientHandlerInterface {
             String username = in.readLine();
             out.println("PASSWORD");
             String password = in.readLine();
+            
+            // Check if user is already logged in
+            if (sessionManager.isUserActive(username)) {
+                out.println("USER_ALREADY_LOGGED_IN");
+                out.println("already log in, please log out first and try again");
+                return false;
+            }
             
             boolean registered = userManager.registerUser(username, password);
             if (registered) {
@@ -161,6 +175,13 @@ public class ClientHandler implements ClientHandlerInterface {
             // TODO: Implement proper certificate validation
             User certUser = findUserByCertificate(certificate);
             if (certUser != null) {
+                // Check if user is already logged in
+                if (sessionManager.isUserActive(certUser.getUsername())) {
+                    out.println("USER_ALREADY_LOGGED_IN");
+                    out.println("already log in, please log out first and try again");
+                    return false;
+                }
+                
                 this.currentUser = certUser;
                 String token = sessionManager.createSession(certUser);
                 
