@@ -582,7 +582,7 @@ public class ChatClient {
                         Thread receiverThread = new Thread(this::receiveMessages);
                         receiverThread.start();
                         
-                        System.out.println("Reconectado ao servidor com sucesso!");
+                        System.out.println("Reconnected to server successfully!");
                         
                         // Pequena pausa para garantir que mensagens de reconexão sejam exibidas
                         try {
