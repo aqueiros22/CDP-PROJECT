@@ -95,4 +95,4 @@ The application maintains user sessions across disconnections. If a user gets di
 - Passwords are hashed with SHA-256 before storage
 - SSL provides encrypted communication
 - Multiple authentication methods provide flexibility and security
-- Users can have different authenticated sessions in different terminals 
+ 
