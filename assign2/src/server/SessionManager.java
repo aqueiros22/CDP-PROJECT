@@ -257,6 +257,34 @@ public class SessionManager {
         }
     }
     
+    /**
+     * Extends the expiry time for a session to allow for reconnection after abrupt disconnection.
+     * This method is called when a client disconnects unexpectedly (e.g., Ctrl+C).
+     * 
+     * @param token The session token to extend
+     * @return true if the session was extended, false if the token was invalid
+     */
+    public boolean extendSessionExpiry(String token) {
+        lock.writeLock().lock();
+        try {
+            SessionInfo oldInfo = tokenToSession.get(token);
+            if (oldInfo != null) {
+                // Create a new expiry with a longer duration (60 minutes for abrupt disconnections)
+                long newExpiry = System.currentTimeMillis() + (60 * 60 * 1000);
+                SessionInfo newInfo = new SessionInfo(oldInfo.user, newExpiry);
+                newInfo.lastRoom = oldInfo.lastRoom;
+                tokenToSession.put(token, newInfo);
+                System.out.println("Extended session expiry for user: " + oldInfo.user.getUsername() + 
+                                   " to allow reconnection after abrupt disconnect");
+                saveSessions();
+                return true;
+            }
+            return false;
+        } finally {
+            lock.writeLock().unlock();
+        }
+    }
+    
     public void setLastRoom(String token, String roomName) {
         lock.writeLock().lock();
         try {

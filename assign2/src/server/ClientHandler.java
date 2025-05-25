@@ -51,10 +51,16 @@ public class ClientHandler implements ClientHandlerInterface {
             
         } catch (SocketTimeoutException e) {
             System.err.println("Client timed out: " + e.getMessage());
+            isNormalDisconnect = false;
         } catch (IOException e) {
             System.err.println("Client disconnected unexpectedly: " + e.getMessage());
+            // This is where Ctrl+C and other abrupt disconnections are caught
+            isNormalDisconnect = false;
+            // Ensure the session is kept for reconnection
+            System.out.println("Abrupt connection termination detected. Session will be preserved for reconnection.");
         } catch (Exception e) {
             System.err.println("Error handling client: " + e.getMessage());
+            isNormalDisconnect = false;
         } finally {
             leaveCurrentRoom(false);
             closeConnection();
@@ -314,7 +320,16 @@ public class ClientHandler implements ClientHandlerInterface {
     private void leaveCurrentRoom(boolean explicit) {
         if (currentRoom != null && currentUser != null) {
             currentRoom.removeUser(currentUser);
-            currentRoom.broadcastMessage("[" + currentUser.getUsername() + " leaves the room]");
+            
+            // Only broadcast a leave message if this is an explicit leave action
+            // or a normal disconnect, not an abrupt disconnect
+            if (explicit || isNormalDisconnect) {
+                currentRoom.broadcastMessage("[" + currentUser.getUsername() + " leaves the room]");
+            } else {
+                // For abrupt disconnections, use a different message
+                currentRoom.broadcastMessage("[" + currentUser.getUsername() + " disconnected unexpectedly]");
+            }
+            
             if (explicit) {
                 // Only clear the room association if explicit logout or room change
                 if (sessionToken != null) {
@@ -370,7 +385,11 @@ public class ClientHandler implements ClientHandlerInterface {
                         (currentUser != null ? currentUser.getUsername() : "unknown user") + 
                         " to allow reconnection");
                     // Não fazer nada com o token para permitir reconexão
-                    System.out.println("Session token preserved: " + sessionToken.substring(0, 8) + "...");
+                    if (sessionToken != null) {
+                        System.out.println("Session token preserved: " + sessionToken.substring(0, 8) + "...");
+                        // Set a longer expiry time for the session to allow for reconnection
+                        sessionManager.extendSessionExpiry(sessionToken);
+                    }
                 }
             }
             
