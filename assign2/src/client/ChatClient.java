@@ -413,10 +413,7 @@ public class ChatClient {
                         return true;
                     } else if ("USER_ALREADY_LOGGED_IN".equals(result)) {
                         System.out.println("That user is already logged in on another session. Please try again later.");
-                        // Delete the token since it's no longer valid
-                        new File(TOKENS_DIR + "/" + currentUser).delete();
-                        sessionToken = null;
-                        currentUser = null;
+                      
                     } else {
                         System.out.println("Session expired. Please log in again.");
                         // Delete invalid token
